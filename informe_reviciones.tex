@@ -76,3 +76,164 @@ Archivos versionados en el commit & 558 \\
 \multicolumn{2}{l}{\small\mbox{\url{https://github.com/CristhianP03/revision-cruzada-tiendatech.git}}} \\
 \bottomrule
 \end{tabularx}
+
+
+\newpage
+\tableofcontents
+\newpage
+\section{Mapa de arquitectura reconstruido}
+El sistema TiendaTech está compuesto por un frontend (que actúa como puerta de entrada
+mediante Spring Cloud Gateway) y seis microservicios backend independientes en Spring Boot.
+La Tabla~\ref{tab:arquitectura} resume la topología reconstruida directamente del código
+(no de la documentación del equipo autor), tal como exige la Fase F2 de la guía.
+\begin{table}[h]
+\centering
+\caption{Servicios identificados y su persistencia declarada}
+\label{tab:arquitectura}
+\begin{tabularx}{\textwidth}{p{3.1cm}XX}
+\toprule
+\textbf{Servicio} & \textbf{Rol} & \textbf{Persistencia (por defecto)} \\
+\midrule
+frontend & Puerta de entrada (API Gateway declarativo; \ruta{frontend/src/main/resources/application.yml}, líneas 8--51) & --- \\
+usuarios-service & Autenticación, usuarios, direcciones & PostgreSQL, BD \texttt{TiendaTechV19} \\
+productos-service & Catálogo de productos & PostgreSQL, BD \texttt{TiendaTechV19} \\
+inventario-service & Movimientos de inventario & PostgreSQL, BD \texttt{TiendaTechV19} \\
+pedidos-service & Carrito y órdenes & PostgreSQL, BD \texttt{TiendaTechV19} \\
+ordenes-proveedores-service & Compras a proveedores & PostgreSQL, BD \texttt{TiendaTechV19} \\
+ventas-service & Facturación & PostgreSQL, BD \texttt{TiendaTechV19} (perfil alterno: CockroachDB) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\textbf{Hallazgo central de arquitectura:} los seis microservicios backend apuntan, por
+defecto, exactamente a la misma base de datos (\texttt{TiendaTechV19}), configurada en
+\texttt{docker-compose.yml} (líneas 32, 44, 56, 72, 85 y 101) mediante la variable
+\texttt{TT\_DATASOURCE\_URL}. En términos simples: aunque el sistema está dividido en
+servicios separados en el código, todos siguen compartiendo el mismo lugar de
+almacenamiento de datos, como si varias tiendas distintas usaran la misma bodega sin
+dividirla. Esto se desarrolla en el Bloque B (Sección~\ref{sec:bloqueB}).
+Adicionalmente, se detectó dentro del repositorio una aplicación monolítica completa y
+paralela (paquete \texttt{com.example.tienda\_tech} en la raíz, con 229 archivos \texttt{.java}
+de 277 archivos en total: controladores, servicios, seguridad, reportes) que no es importada
+por ningún microservicio activo --- se verificó que ningún \texttt{pom.xml} del repositorio
+declara una dependencia hacia ese paquete --- sino de código muerto que aparenta ser una
+versión anterior del sistema, previa a la división en microservicios, que no fue eliminada
+del repositorio. Esto no constituye una violación de un ítem específico de la lista de
+verificación, pero afecta la mantenibilidad general del proyecto y se recomienda su
+eliminación o archivado.
+\section{Metodología aplicada}
+Se siguieron las cinco fases descritas en la Sección 4 de la guía: (F1) clonación y
+congelación del commit auditado; (F2) reconstrucción del mapa de arquitectura a partir del
+código; (F3) aplicación de los cinco bloques de la lista de verificación de la Sección 5;
+(F4) apertura de issues en el repositorio revisado; (F5) redacción de este informe. La
+práctica de revisión de código moderna en la que se apoya este taller no busca solo detectar
+defectos, sino transferir conocimiento entre equipos y hacer explícitas decisiones de diseño
+alternativas \cite{bacchelli2013}; la experiencia a gran escala de Google confirma además que
+las revisiones eficaces son acotadas y que la comprensión del cambio es el cuello de botella
+cognitivo del revisor \cite{sadowski2018}, razón por la cual cada hallazgo de este informe se
+ancla a un fragmento de código concreto en lugar de una impresión general. Toda marca
+distinta de ``Cumple'' en las tablas siguientes está respaldada por evidencia localizada
+(ruta de archivo y línea), tal como exige la guía; esa evidencia se muestra en línea, dentro
+de la explicación de cada ítem, y se repite de forma tabular en el Anexo B.
+\section{Análisis por bloque}
+\subsection{Bloque A --- Principios SOLID}
+Se verificaron los cinco principios (por encima del mínimo de tres exigido), siguiendo el
+criterio de que un principio SOLID se sostiene o se rompe con evidencia de código y no con una
+declaración \cite{martin2017}. En palabras simples: el sistema cumple bien en dos de los cinco
+puntos, pero falla en dos de forma clara y con consecuencias reales para el mantenimiento
+futuro del código.
+\begin{xltabular}{\textwidth}{p{\colItem}p{\colMarca}X}
+\toprule
+\textbf{Ítem} & \textbf{Marca} & \textbf{Explicación en lenguaje simple y evidencia} \\
+\midrule
+\endhead
+A1 (SRP) & \textcolor{mayor}{No cumple} &
+Una sola clase (\texttt{OrdenService}) hace demasiadas cosas a la vez: arma las consultas de
+lectura, orquesta la creación de la orden, pide la factura a otro servicio y decide qué hacer
+si eso falla. Es como si un solo empleado tuviera que cobrar, empacar, facturar y atender
+reclamos al mismo tiempo.
+
+\textbf{Evidencia:} \ruta{pedidos-service/src/main/java/com/example/pedidos/service/OrdenService.java},
+método \texttt{generarOrdenDesdeCarrito} (líneas 84--100): orquesta persistencia (líneas
+86--89), llama a facturación remota (línea 92) y decide la respuesta ante el fallo (líneas
+93--97); la misma clase arma también el SQL de lectura (líneas 48--80). \\[\espacioItem]
+A2 (OCP) & No verificable con certeza &
+No se encontró evidencia clara de violación ni de cumplimiento en el código inspeccionado;
+se marca como no verificable en lugar de forzar una conclusión sin respaldo. \\[\espacioItem]
+A3 (LSP) & \textcolor{ForestGreen}{Cumple} &
+Las dos formas intercambiables de guardar facturas (una para PostgreSQL y otra para
+CockroachDB) responden exactamente igual desde afuera, sin sorpresas.
+
+\textbf{Evidencia:} interfaz \ruta{ventas-service/src/main/java/org/example/repository/FacturaStore.java}
+(líneas 9--13), implementada sin lanzar excepciones de ``no soportado'' por
+\texttt{FacturaRepository.java} y \texttt{CrdbFacturaRepository.java} (ambas en el mismo
+paquete). \\[\espacioItem]
+A4 (ISP) & \textcolor{ForestGreen}{Cumple} &
+No se encontraron interfaces con métodos de más que nadie use.
+
+\textbf{Evidencia:} la misma interfaz \texttt{FacturaStore.java} (líneas 9--13) declara
+únicamente 4 métodos, todos consumidos por sus dos implementaciones; no se detectaron
+cuerpos vacíos ni métodos triviales solo para satisfacer la firma. \\[\espacioItem]
+A5 (DIP) & \textcolor{mayor}{No cumple} &
+La parte del código que decide ``cómo se crea un pedido'' está mezclada directamente con la
+herramienta técnica que habla con la base de datos, en vez de estar separada.
+
+\textbf{Evidencia:} \texttt{OrdenService.java}, línea 9
+(\texttt{import org.springframework.jdbc.core.JdbcTemplate}) y línea 20 (campo
+\texttt{jdbcTemplate} inyectado directamente en la clase de reglas de negocio); la misma
+clase arma sentencias SQL en líneas 49, 55--56, 63--64 y 69--70 en vez de depender de una
+abstracción de persistencia. \\
+\bottomrule
+\end{xltabular}
+\subsection{Bloque B --- Patrones de diseño y antipatrones}
+\label{sec:bloqueB}
+Se identificaron dos patrones bien aplicados (por encima del mínimo de dos exigido), pero
+también los cuatro antipatrones que el bloque pide buscar explícitamente, siguiendo el
+catálogo de antipatrones de microservicios documentado en la literatura reciente
+\cite{cerny2023, taibi2018}.
+\begin{xltabular}{\textwidth}{p{\colItem}p{\colMarca}X}
+\toprule
+\textbf{Ítem} & \textbf{Marca} & \textbf{Explicación en lenguaje simple y evidencia} \\
+\midrule
+\endhead
+B1/B2 & \textcolor{ForestGreen}{Cumple} &
+Dos aciertos reales: (1) el sistema puede cambiar de motor de base de datos sin reescribir
+código (patrón Strategy, interfaz \texttt{FacturaStore}, evidencia igual que A3/A4);
+(2) existe una puerta de entrada que organiza hacia dónde va cada pedido del usuario (API
+Gateway declarativo).
+
+\textbf{Evidencia:} \ruta{frontend/src/main/resources/application.yml}, bloque
+\texttt{spring.cloud.gateway.server.webmvc.routes} (líneas 8--51), con una ruta por
+servicio backend definida por \texttt{Path} predicates. \\[\espacioItem]
+B3 & Cumple parcial &
+No hay patrones mal copiados, pero sí inconsistencia: unos servicios organizan bien el
+acceso a datos (con una capa de repositorio) y otros no (SQL directo dentro del servicio).
+
+\textbf{Evidencia:} \texttt{usuarios-service} (p.ej. \ruta{repository/UsuarioRepository.java})
+y \ruta{ventas-service/.../repository/FacturaRepository.java} usan capa \texttt{@Repository};
+en cambio \ruta{productos-service/.../service/ProductoService.java} y, dentro de
+\ruta{pedidos-service/.../service/}, las clases \texttt{OrdenService.java},
+\texttt{CarritoService.java}, \texttt{MetodoPagoService.java} y
+\texttt{OrdenPersistenceService.java} ejecutan \texttt{JdbcTemplate} directamente dentro de
+la clase de servicio. \\[\espacioItem]
+B4 & \textcolor{critica}{No cumple} &
+Tienen la puerta de entrada, pero falta un mecanismo que corte automáticamente la
+comunicación cuando otro servicio deja de responder (circuit breaker), y no hay forma de
+deshacer una operación a medias si algo falla en el camino (Saga).
+
+\textbf{Evidencia:} ninguna dependencia de Resilience4j ni clase con nombre
+\texttt{CircuitBreaker} en ningún \texttt{pom.xml} ni paquete del repositorio; el único
+mecanismo de recuperación que existe es \texttt{CrdbRetryExecutor.java}, y solo cubre
+errores de base de datos bajo un perfil específico (ver D3). \\[\espacioItem]
+B5 & \textcolor{critica}{No cumple} &
+Se encontraron los cuatro antipatrones que se piden buscar: base de datos compartida entre
+los seis servicios; un servicio que consulta directamente las tablas internas de otros dos
+sin pasar por su API; llamadas entre servicios sin ningún mecanismo de protección; y dos
+servicios que muestran su información interna sin filtrar al usuario final.
+
+\textbf{Evidencia:} BD compartida, \texttt{docker-compose.yml} líneas 32, 44, 56, 72, 85,
+101; acceso cruzado, \ruta{ventas-service/src/main/java/org/example/repository/CrdbFacturaRepository.java}
+líneas 37--49 (\texttt{INSERT} que lee de \texttt{pedidos.orden} y
+\texttt{pedidos.detalle\_orden}) y líneas 60--66 (\texttt{JOIN usuarios.usuario}); llamadas
+sin protección, los 5 clientes HTTP listados en D2; exposición de modelo interno, ver C3. \\
+\bottomrule
+\end{xltabular}
