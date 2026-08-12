@@ -1,0 +1,78 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[spanish]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{longtable}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  urlcolor=blue,
+  citecolor=blue
+}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{referencias.bib}
+\definecolor{critica}{RGB}{178,34,34}
+\definecolor{mayor}{RGB}{204,102,0}
+\definecolor{menor}{RGB}{153,153,0}
+
+
+\setlength{\extrarowheight}{2.2pt}
+
+\newlength{\espacioItem}\setlength{\espacioItem}{3mm}
+\newlength{\espacioAnexo}\setlength{\espacioAnexo}{1.4mm}
+
+\newlength{\anchoCampo}\setlength{\anchoCampo}{4.3cm}
+
+\newlength{\colItem}\setlength{\colItem}{1.4cm}
+\newlength{\colMarca}\setlength{\colMarca}{2.1cm}
+
+\newlength{\colAnexoID}\setlength{\colAnexoID}{0.8cm}
+\newlength{\colAnexoItem}\setlength{\colAnexoItem}{1.0cm}
+\newlength{\colAnexoEvidencia}\setlength{\colAnexoEvidencia}{3.6cm}
+\newlength{\colAnexoSeveridad}\setlength{\colAnexoSeveridad}{1.5cm}
+\newlength{\colAnexoIssue}\setlength{\colAnexoIssue}{1.1cm}
+
+\newcommand{\ruta}[1]{\path{#1}}
+
+\title{Informe de Revisión Técnica Cruzada del Código\\
+\large FORM-TL-05 --- Taller de Revisión Técnica Cruzada del PFC}
+\author{Equipo revisor: ACC (Soporte Técnico ISP)\\
+Sistema revisado: TiendaTech --- Equipo AGLS}
+\date{Periodo 2026--2027}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\vspace{-1.5em}
+\section*{Datos del equipo revisor y del PFC revisado}
+\begin{tabularx}{\textwidth}{p{\anchoCampo}X}
+\toprule
+\textbf{Campo} & \textbf{Valor} \\
+\midrule
+Nombre Equipo revisor & ACC (Soporte Técnico ISP) \\
+Integrantes Equipo revisor & Jeremy Alexis Alvarez Parraga, Cristhian Daniel Pacheco Cárdenas \\
+Nombre Equipo revisado & AGLS \\
+Integrantes Equipo revisado & Jeremy Ruperto Gaibor Rodríguez, José Alejandro Lozano Morales \\
+Nombre del sistema & TiendaTech (comercio electrónico) \\
+Commit auditado (SHA corto / completo) & \texttt{4512287} / \ruta{45122876eadff88693c1a670cb5ebb7e605bbc1f} \\
+Fecha del commit & 2026-08-06 \\
+Fecha/hora de verificación & 2026-08-11 \\
+Archivos versionados en el commit & 558 \\
+\midrule
+\multicolumn{2}{l}{URL del repositorio revisado (PFC de AGLS)} \\
+\multicolumn{2}{l}{\small\mbox{\url{https://github.com/JoseLozanoMorales/PFC-AppsDistribuidas}}} \\
+\midrule
+\multicolumn{2}{l}{URL del repositorio de la revisión cruzada (este informe, equipo ACC)} \\
+\multicolumn{2}{l}{\small\mbox{\url{https://github.com/CristhianP03/revision-cruzada-tiendatech.git}}} \\
+\bottomrule
+\end{tabularx}
