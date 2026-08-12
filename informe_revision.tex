@@ -420,3 +420,107 @@ H16 & E5 & No hay registro de auditoría de pedidos, pagos ni facturas (solo de 
 \noindent\textbf{Nota:} los números de issue (\texttt{\#H01}, etc.) deben reemplazarse por el
 número real que GitHub asigna al crear cada issue en el repositorio de AGLS antes de la
 entrega; ver Sección 6.
+
+\section{Issues abiertos: responsables y fechas}
+\label{sec:issues}
+\noindent\textbf{Verificación previa del objeto revisado (Sección 6 de la guía):}
+\begin{lstlisting}[basicstyle=\small\ttfamily, breaklines=true]
+git clone https://github.com/JoseLozanoMorales/PFC-AppsDistribuidas revision-pfc
+cd revision-pfc
+git checkout 45122876eadff88693c1a670cb5ebb7e605bbc1f
+git log -1 --format="%H | %aI | %an"
+ 45122876eadff88693c1a670cb5ebb7e605bbc1f | 2026-08-06T20:55:23-05:00 | JhinsonAucatoma
+git rev-parse --short HEAD
+ 4512287
+git ls-files | wc -l
+ 558
+\end{lstlisting}
+\noindent Esta versión del informe fue re-verificada clonando el repositorio y fijando el
+commit auditado; toda la evidencia citada en la Sección~5 y en el Anexo B (ruta de archivo
+y número de línea) fue extraída directamente de ese commit, no reconstruida de memoria ni
+inventada.
+\bigskip
+\begin{table}[h]
+\centering
+\caption{Reparto de issues entre el equipo autor (AGLS)}
+\begin{tabularx}{\textwidth}{p{4.2cm}Xp{2.4cm}}
+\toprule
+\textbf{Responsable (AGLS)} & \textbf{Issues asignados} & \textbf{Fecha límite} \\
+\midrule
+JoseLozanoMorales & H01, H05, H11, H14 & 2026-08-19 \\
+JhinsonAucatoma & H02, H06, H12, H15 & 2026-08-19 \\
+AndySanchez2004 & H03, H10, H09 & 2026-08-20 \\
+JeremyGaibor & H04, H07, H08, H13, H16 & 2026-08-21 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\noindent\textit{Nota de transparencia metodológica: este reparto es rotativo y parejo entre
+los cuatro integrantes identificados en el historial de commits del repositorio. El equipo
+revisor no tiene forma de saber, sin acceso a información adicional, quién trabajó
+específicamente en cada archivo; si el equipo autor cuenta con esa información, se
+recomienda reasignar según corresponda.}
+\newpage
+\section{Preguntas de análisis obligatorias (Anexo C)}
+\textbf{1. ¿Qué violación SOLID encarece más el cambio hacia la Entrega 4?}
+La violación de DIP en \texttt{OrdenService} (H02): mientras las reglas del negocio sigan
+mezcladas con el acceso directo a la base de datos (\texttt{OrdenService.java} líneas 9 y 20),
+cualquier cambio futuro en cómo se persisten los pedidos obliga a tocar también la lógica de
+negocio, aumentando el riesgo de introducir errores.
+\textbf{2. ¿Qué patrón introduciría y qué problema resolvería?}
+Un Circuit Breaker (Resilience4j) en las llamadas HTTP entre servicios. Resolvería el
+problema de que, hoy, si un servicio se cae, los demás lo siguen llamando sin límite,
+agravando la situación (H05, H11). Una solución más simple, como solo aumentar el timeout,
+no basta porque no evita el reintento indiscriminado contra un servicio ya caído.
+\textbf{3. ¿Qué ocurre si un servicio dependiente deja de responder 30 segundos?}
+Según el código actual, nada lo detiene: ninguno de los cinco clientes HTTP activos
+(\texttt{FacturaClient}, \texttt{ProductoClient}, \texttt{UsuarioClient} en
+\texttt{pedidos-service}, e \texttt{InventarioClient} en \texttt{ordenes-proveedores-service}
+y en \texttt{ventas-service}) tiene configurado un tiempo máximo de espera (H11). La
+petición del usuario queda bloqueada hasta que el cliente HTTP subyacente falle por su
+cuenta (comportamiento no controlado por el equipo), y si eso ocurre después de haber creado
+la orden, el error se propaga sin degradación (\texttt{OrdenService.java} líneas 91--97, H06),
+dejando al usuario sin saber si su pedido existe.
+\textbf{4. ¿Se podría reconstruir la traza completa de una operación multi-servicio?}
+No. No existe ningún identificador de correlación propagado entre servicios (H15), y
+prácticamente no hay registros de aplicación que revisar (H14: solo 2 de 125 archivos Java
+activos usan una herramienta de logging adecuada).
+\textbf{5. ¿Qué se aprendió que se aplicaría al propio PFC?}
+El patrón Strategy usado en \texttt{FacturaStore} para intercambiar motor de base de datos
+es un ejemplo claro y bien resuelto de cómo aislar una decisión técnica cambiante detrás de
+una interfaz simple, sin decorar el código innecesariamente. Es un ejemplo aprovechable
+para el propio proyecto del equipo revisor.
+\section{Conclusiones y recomendación priorizada}
+TiendaTech tiene aciertos genuinos y verificables: el patrón Strategy para intercambiar
+motor de base de datos y la puerta de entrada (API Gateway) están bien resueltos y no son
+casualidad. Sin embargo, el sistema tiene dos debilidades grandes que van de la mano:
+\begin{enumerate}
+  \item \textbf{No está preparado para fallos.} Ningún servicio tiene tiempo límite de
+  espera al llamar a otro, no existe forma de recuperarse de un fallo a medias, y los
+  mensajes de error no son consistentes entre servicios.
+  \item \textbf{No deja rastro de lo que hace.} Casi no hay registros de actividad, y no
+  existe forma de seguir el camino completo de una compra a través de los distintos
+  servicios.
+\end{enumerate}
+\noindent\textbf{Recomendación priorizada:} atender primero H11 y H06 (timeout y plan B en
+la llamada de facturación) junto con H14 (logging mínimo), porque sin esas tres piezas es
+imposible diagnosticar el resto de los problemas cuando ocurran en un entorno real. Después,
+abordar H03/H04 (base de datos compartida y acceso cross-schema), porque son la raíz
+estructural que explica varios de los demás síntomas. Estos hallazgos se clasifican como
+riesgos de mantenibilidad y fiabilidad según el modelo de calidad de producto vigente
+\cite{iso25010}.
+\newpage
+\section*{Declaración de uso de inteligencia artificial generativa}
+Se utilizó un asistente de inteligencia artificial (Claude, de Anthropic) como apoyo para:
+clonar y explorar el repositorio revisado mediante comandos de terminal (incluyendo una
+re-verificación del commit auditado \texttt{4512287} realizada el 2026-08-11 para esta
+versión del informe), localizar evidencia de código relevante para cada ítem de la lista de
+verificación con su ruta de archivo y número de línea, redactar en lenguaje simple las
+explicaciones de los hallazgos técnicos, y generar el esqueleto de este documento LaTeX.
+Toda la evidencia técnica citada (rutas de archivo, números de línea, contenido de los
+fragmentos de código) fue extraída directamente del repositorio real mediante comandos
+ejecutados sobre el commit auditado \texttt{4512287}, no generada ni inventada por el
+asistente. El equipo revisor asume la responsabilidad de verificar la exactitud de cada
+hallazgo, de abrir los issues reales en GitHub y de completar los datos de integrantes
+pendientes antes de la entrega final.
+\printbibliography
+\end{document}
