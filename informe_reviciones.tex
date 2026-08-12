@@ -237,3 +237,186 @@ líneas 37--49 (\texttt{INSERT} que lee de \texttt{pedidos.orden} y
 sin protección, los 5 clientes HTTP listados en D2; exposición de modelo interno, ver C3. \\
 \bottomrule
 \end{xltabular}
+
+\subsection{Bloque C --- Separación de capas}
+\begin{xltabular}{\textwidth}{p{\colItem}p{\colMarca}X}
+\toprule
+\textbf{Ítem} & \textbf{Marca} & \textbf{Explicación en lenguaje simple y evidencia} \\
+\midrule
+\endhead
+C1 & Cumple parcial &
+Las carpetas parecen ordenadas, pero falta una capa clara para el acceso a datos: el
+código SQL está metido directamente en la capa de servicio en dos de los seis servicios.
+
+\textbf{Evidencia:} misma que B3 (\texttt{productos-service} y \texttt{pedidos-service} sin
+capa \texttt{@Repository} propia). \\[\espacioItem]
+C2 & \textcolor{mayor}{No cumple} &
+Las reglas del negocio de pedidos dependen directamente de la herramienta que habla con
+la base de datos, en vez de estar separadas de ella.
+
+\textbf{Evidencia:} igual que A5, \texttt{OrdenService.java} líneas 9 y 20. \\[\espacioItem]
+C3 & \textcolor{mayor}{No cumple} &
+Dos servicios devuelven al usuario exactamente la misma estructura que usan para guardar o
+consultar datos en la base de datos, sin convertirla antes a un formato pensado para
+mostrarse afuera.
+
+\textbf{Evidencia:} \ruta{pedidos-service/.../controller/OrdenController.java} líneas
+26--42 (devuelve el modelo \texttt{Orden}/\texttt{DetalleOrden} que también usa el
+\texttt{RowMapper} de persistencia en \texttt{OrdenService.java} líneas 38--46);
+\ruta{productos-service/.../controller/ProductoController.java} líneas 22, 29, 34 y 39
+(devuelve una lista de mapas clave-valor tal como los entrega la consulta SQL, sin
+convertir a un objeto de transferencia). \\[\espacioItem]
+C4 & \textcolor{critica}{No cumple} &
+El servicio de productos tiene buena parte de su lógica de negocio escondida dentro de
+funciones y procedimientos de base de datos que no están documentados en el repositorio;
+nadie que lea solo el código Java puede entender realmente cómo funciona.
+
+\textbf{Evidencia:} \ruta{productos-service/src/main/java/com/example/productos/service/ProductoService.java}
+línea 38 (\texttt{productos.productos\_mas\_vendidos\_menu}), línea 45
+(\texttt{public.f\_productos\_recientes\_con\_imagen\_menu}) y línea 59
+(\texttt{public.fn\_listar\_categorias}); ninguna de las tres funciones tiene definición SQL
+versionada en el repositorio. \\[\espacioItem]
+C5 & \textcolor{ForestGreen}{Cumple} &
+La configuración (contraseñas, direcciones) usa variables de entorno, no está escrita a
+mano en el código. Único detalle menor: hay una contraseña por defecto débil como
+respaldo si no se define la variable.
+
+\textbf{Evidencia:} \texttt{docker-compose.yml} líneas 32--34 (\texttt{TT\_DATASOURCE\_URL},
+\texttt{TT\_DATASOURCE\_USERNAME}, \texttt{TT\_DATASOURCE\_PASSWORD} externalizadas vía
+variables de entorno con valor de respaldo, sintaxis de Docker Compose
+\texttt{VARIABLE:-valor}); el valor de respaldo de la contraseña es literalmente
+\texttt{postgres} (misma línea 34, repetido en 44, 58, 74, 87 y 103). \\
+\bottomrule
+\end{xltabular}
+\subsection{Bloque D --- Manejo de excepciones distribuidas}
+Este es, junto con el Bloque E, el punto más débil de todo el proyecto.
+\begin{xltabular}{\textwidth}{p{\colItem}p{\colMarca}X}
+\toprule
+\textbf{Ítem} & \textbf{Marca} & \textbf{Explicación en lenguaje simple y evidencia} \\
+\midrule
+\endhead
+D1 & Cumple parcial &
+Cuando algo falla, al menos en la parte revisada, no se ignora en silencio: se relanza el
+error con información de contexto.
+
+\textbf{Evidencia:} \texttt{OrdenService.java} líneas 91--97, captura la excepción de
+\texttt{facturaClient.generarFactura} y relanza \texttt{IllegalStateException} incluyendo
+el id de la orden. No se revisaron los 558 archivos completos, por lo que la marca es
+parcial y no una generalización a todo el sistema. \\[\espacioItem]
+D2 & \textcolor{critica}{No cumple} &
+Ninguno de los cinco ``conectores'' HTTP activos que un servicio usa para hablar con otro
+tiene configurado un tiempo máximo de espera. Si un servicio se cuelga, el que lo llama
+puede quedarse esperando para siempre.
+
+\textbf{Evidencia:} \texttt{FacturaClient.java} líneas 14--17, \texttt{ProductoClient.java}
+líneas 19--22 y \texttt{UsuarioClient.java} líneas 17--20 (todos en
+\texttt{pedidos-service}), más \texttt{InventarioClient.java} en
+\texttt{ordenes-proveedores-service} y en \texttt{ventas-service}: los cinco construyen su
+\texttt{RestClient} a partir de \texttt{RestClient.Builder} sin
+\texttt{ClientHttpRequestFactory} ni \texttt{Duration} de timeout; una búsqueda de
+\texttt{connectTimeout}/\texttt{readTimeout} en todo el repositorio no arroja resultados. \\[\espacioItem]
+D3 & \textcolor{critica}{No cumple} &
+Existe un mecanismo de reintento bien hecho, pero solo funciona para un tipo específico de
+error de base de datos, no para las llamadas entre servicios, y solo si se activa una
+configuración que no es la que usan por defecto.
+
+\textbf{Evidencia:} \ruta{pedidos-service/src/main/java/com/example/pedidos/service/CrdbRetryExecutor.java},
+anotado \texttt{@Profile("crdb")} (línea 13) y activo solo cuando el error tiene
+\texttt{SQLState = "40001"} (línea 16 y comprobación en línea 38); el perfil por defecto
+del \texttt{docker-compose.yml} es PostgreSQL, no \texttt{crdb}. \\[\espacioItem]
+D4 & \textcolor{critica}{No cumple} &
+Si falla la generación de la factura, el pedido ya se creó, pero el usuario recibe un
+error genérico sin que el sistema marque el pedido como pendiente ni intente ninguna
+alternativa.
+
+\textbf{Evidencia:} \texttt{OrdenService.java} líneas 86--97: la orden se confirma primero
+(líneas 86--89) y, si \texttt{facturaClient.generarFactura} falla, solo se relanza
+\texttt{IllegalStateException} (línea 96); el propio comentario del código (líneas 94--95)
+reconoce que falta decidir entre reintento, marcar ``pendiente\_facturacion'' o degradar la
+respuesta. \\[\espacioItem]
+D5 & \textcolor{mayor}{No cumple} &
+Un servicio (pedidos) no tiene ninguna forma organizada de mostrar errores al usuario.
+Entre los que sí la tienen, cada uno usa un formato distinto de error.
+
+\textbf{Evidencia:} no existe ninguna clase \texttt{@ControllerAdvice}/\texttt{ApiExceptionHandler}
+dentro de \texttt{pedidos-service}, mientras que \texttt{inventario-service},
+\texttt{usuarios}, \texttt{ordenes-proveedores-service}, \texttt{productos-service} y
+\texttt{ventas-service} sí tienen la suya, cada una implementada de forma independiente;
+por ejemplo \ruta{productos-service/.../config/ApiExceptionHandler.java} línea 17 responde
+con las claves \texttt{error} y \texttt{detail}, mientras que
+\ruta{ventas-service/.../config/ApiExceptionHandler.java} línea 19 responde solo con la
+clave \texttt{error}, sin el campo \texttt{detail}. \\
+\bottomrule
+\end{xltabular}
+\subsection{Bloque E --- Logging y trazabilidad}
+\begin{xltabular}{\textwidth}{p{\colItem}p{\colMarca}X}
+\toprule
+\textbf{Ítem} & \textbf{Marca} & \textbf{Explicación en lenguaje simple y evidencia} \\
+\midrule
+\endhead
+E1 & \textcolor{critica}{No cumple} &
+De 125 archivos Java activos en los microservicios (sin contar el monolito muerto), solo 2
+usan una herramienta de registro adecuada. El resto prácticamente no deja rastro escrito de
+lo que hace.
+
+\textbf{Evidencia:} \ruta{usuarios/src/main/java/com/tiendatech/usuarios/security/JwtConfig.java}
+y \ruta{usuarios/.../advice/ApiErrors.java} son los únicos dos archivos que importan
+\texttt{org.slf4j.Logger}; se encontró además al menos un \texttt{System.out.println}
+residual en el código activo. \\[\espacioItem]
+E2 & \textcolor{critica}{No cumple} &
+No existe ningún identificador que viaje junto con cada pedido cuando pasa de un servicio
+a otro; es imposible reconstruir el recorrido completo de una compra si algo falla.
+
+\textbf{Evidencia:} una búsqueda de \texttt{X-Request-Id}, \texttt{X-Correlation-Id},
+\texttt{correlationId}, \texttt{traceId} y \texttt{MDC.} en todo el repositorio no
+devuelve ningún resultado. \\[\espacioItem]
+E3 & \textcolor{mayor}{No cumple} &
+Al no existir prácticamente registros (ver E1), tampoco hay un formato ordenado que
+evaluar. \\[\espacioItem]
+E4 & No verificable con seriedad &
+No se encontró ninguna fuga de datos sensibles, pero esto es más por ausencia casi total
+de registros que por cuidado deliberado del equipo. \\[\espacioItem]
+E5 & Cumple parcial &
+Existe una tabla de auditoría para inicios de sesión y usuarios, pero no hay nada
+parecido para cuando se crea un pedido, se procesa un pago o se genera una factura.
+
+\textbf{Evidencia:} \ruta{usuarios/src/main/java/com/tiendatech/usuarios/repository/audit/LoginAuditoriaRepository.java}
+y \texttt{.../audit/UsuarioAuditoriaRepository.java}; no existe una clase equivalente en
+\texttt{pedidos-service}, \texttt{ventas-service} ni \texttt{ordenes-proveedores-service}. \\
+\bottomrule
+\end{xltabular}
+\section{Tabla consolidada de hallazgos (Anexo B)}
+La tabla del Anexo A del formulario exige columna explícita de evidencia; se reproduce aquí
+en formato compacto (ruta abreviada:línea), remitiendo a la Sección 5 para la ruta completa
+y el fragmento de código.
+\begin{xltabular}{\textwidth}{p{\colAnexoID}p{\colAnexoItem}Xp{\colAnexoEvidencia}p{\colAnexoSeveridad}p{\colAnexoIssue}}
+\caption{Hallazgos consolidados de la revisión} \label{tab:anexob} \\
+\toprule
+\textbf{ID} & \textbf{Ítem} & \textbf{Hallazgo (resumen simple)} & \textbf{Evidencia (ruta:línea)} & \textbf{Severidad} & \textbf{Issue} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Ítem} & \textbf{Hallazgo (resumen simple)} & \textbf{Evidencia (ruta:línea)} & \textbf{Severidad} & \textbf{Issue} \\
+\midrule
+\endhead
+H01 & A1 & \texttt{OrdenService} concentra lectura, orquestación y decisión ante fallo & {\tiny\ruta{pedidos-service/.../OrdenService.java:84-100}} & Mayor & \#H01 \\[\espacioAnexo]
+H02 & A5/C2 & Las reglas de negocio del pedido dependen directamente de \texttt{JdbcTemplate} & {\tiny\ruta{.../OrdenService.java:9,20,49-79}} & Mayor & \#H02 \\[\espacioAnexo]
+H03 & B5 & Los 6 servicios comparten la misma base de datos \texttt{TiendaTechV19} & {\tiny\ruta{docker-compose.yml:32,44,56,72,85,101}} & \textcolor{critica}{Crítica} & \#H03 \\[\espacioAnexo]
+H04 & B5 & \texttt{ventas-service} consulta directamente tablas de \texttt{pedidos} y \texttt{usuarios} & {\tiny\ruta{.../CrdbFacturaRepository.java:37-49,60-66}} & \textcolor{critica}{Crítica} & \#H04 \\[\espacioAnexo]
+H05 & B4 & No existe circuit breaker ni mecanismo Saga en el repositorio & {\tiny sin resultados en \ruta{pom.xml}; ver \ruta{CrdbRetryExecutor.java}} & \textcolor{critica}{Crítica} & \#H05 \\[\espacioAnexo]
+H06 & D4 & Si falla la factura, el pedido queda confirmado pero sin estado de degradación & {\tiny\ruta{.../OrdenService.java:86-97}} & \textcolor{critica}{Crítica} & \#H06 \\[\espacioAnexo]
+H07 & C3 & Dos servicios exponen su modelo interno (entidad/fila SQL) directamente en la respuesta & {\tiny\ruta{OrdenController.java:26-42}; \ruta{ProductoController.java:22,29,34,39}} & Mayor & \#H07 \\[\espacioAnexo]
+H08 & D5 & Formato de error inconsistente entre los 5 servicios que sí manejan excepciones & {\tiny productos \ruta{ApiExceptionHandler.java:17} vs ventas \ruta{ApiExceptionHandler.java:19}} & Menor & \#H08 \\[\espacioAnexo]
+H09 & D5 & \texttt{pedidos-service} no tiene ningún manejador de excepciones organizado & {\tiny ausencia de \texttt{@ControllerAdvice} en \texttt{pedidos-service}} & Mayor & \#H09 \\[\espacioAnexo]
+H10 & C4 & Reglas de negocio de productos escondidas en funciones de BD sin documentar & {\tiny\ruta{ProductoService.java:38,45,59}} & \textcolor{critica}{Crítica} & \#H10 \\[\espacioAnexo]
+H11 & D2 & Ninguno de los 5 clientes HTTP activos configura tiempo límite de espera & {\tiny 5 clases \ruta{*Client.java} (ver Sección 5, D2)} & \textcolor{critica}{Crítica} & \#H11 \\[\espacioAnexo]
+H12 & D3 & El único reintento existente solo cubre errores de BD bajo el perfil \texttt{crdb} & {\tiny\ruta{CrdbRetryExecutor.java:13,16,38}} & \textcolor{critica}{Crítica} & \#H12 \\[\espacioAnexo]
+H13 & C5 & Contraseña por defecto débil (\texttt{postgres}) si no se define la variable de entorno & {\tiny\ruta{docker-compose.yml:34,46,58,74,87,103}} & Menor & \#H13 \\[\espacioAnexo]
+H14 & E1 & Solo 2 de 125 archivos Java activos usan una biblioteca de logging & {\tiny\ruta{usuarios/.../JwtConfig.java}; \ruta{usuarios/.../ApiErrors.java}} & \textcolor{critica}{Crítica} & \#H14 \\[\espacioAnexo]
+H15 & E2 & No se puede seguir el rastro de una compra entre servicios (sin identificador de correlación) & {\tiny sin resultados: \texttt{X-Request-Id}, \texttt{X-Correlation-Id}, \texttt{MDC.}} & \textcolor{critica}{Crítica} & \#H15 \\[\espacioAnexo]
+H16 & E5 & No hay registro de auditoría de pedidos, pagos ni facturas (solo de usuarios/login) & {\tiny\ruta{usuarios/.../audit/*Repository.java}; ausente en pedidos y ventas} & Mayor & \#H16 \\
+\bottomrule
+\end{xltabular}
+\noindent\textbf{Nota:} los números de issue (\texttt{\#H01}, etc.) deben reemplazarse por el
+número real que GitHub asigna al crear cada issue en el repositorio de AGLS antes de la
+entrega; ver Sección 6.
